@@ -58,7 +58,7 @@ RUN_SECONDS = int(env("RUN_SECONDS", "20400"))  # Thời gian chạy mỗi lư�
 TZ_OFFSET_HOURS = float(env("TZ_OFFSET_HOURS", "7"))  # Múi giờ để tính giờ yên lặng (VN = +7)
 
 # --- Chat (LLM) ---
-LLM_MODEL = env("LLM_MODEL", "baidu/ernie-5.5-flash-preview:free")
+LLM_MODEL = env("LLM_MODEL", "particle-ai/particle-1:free")
 # "1" = gửi reasoning {"enabled": true} như mẫu của OpenRouter. Trang model KHÔNG nói ERNIE-5.5-Flash-Preview có reasoning hay không:
 # nếu không hỗ trợ thì thường bị bỏ qua, còn nếu bị từ chối (400) bot tự bỏ tham số và nhớ cho các lượt sau.
 # "0" = gửi effort "none" (tắt suy nghĩ); model không cho tắt thì cũng tự bỏ tham số như trên.
