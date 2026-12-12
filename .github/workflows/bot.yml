@@ -42,7 +42,7 @@ jobs:
       # Baidu ERNIE-5.5-Flash-Preview, chỉ có bản :free (miễn phí, chung hạn mức free của tài khoản:
       # 20 yêu cầu/phút và 50 yêu cầu/ngày nếu chưa nạp đủ 10 credit). Đây là bản PREVIEW mới ra (10/11/2026) nên có thể
       # đông, đổi hoặc bị gỡ bất cứ lúc nào; trang OpenRouter cũng không nêu chính sách dữ liệu của model này.
-      LLM_MODEL: "baidu/ernie-5.5-flash-preview:free"
+      LLM_MODEL: "bmeta/muse-ember-1.1:free"
       # Viết thư không cần suy nghĩ dài nên TẮT: bot gửi reasoning {"effort": "none"}. Trang model không nói ERNIE-5.5-Flash-Preview có tắt
       # được hay không; nếu model từ chối (lỗi 400) thì lượt đó bị BỎ (bot không gọi lại để khỏi tốn hạn mức), các lượt sau tự bỏ
       # tham số reasoning. Muốn bật suy nghĩ (như mẫu OpenRouter): đổi thành "1".
