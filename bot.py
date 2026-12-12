@@ -8,6 +8,7 @@ Baidu ERNIE-5.5-Flash-Preview viết thư -> HeyGen Voice Turbo đọc (PCM; th�
 đọc từng đoạn rồi ghép lại) -> ffmpeg đổi sang ogg/opus -> Telegram sendVoice.
 CẢ HAI model đều gọi qua OpenRouter nên chỉ cần MỘT khóa OPENROUTER_API_KEY.
 TTS hoặc gửi voice lỗi thì tự gửi bản chữ (tách thành nhiều tin nếu dài), bot không bao giờ im lặng.
+Model chat/giọng nói lỗi thì BỎ LƯỢT NGAY và không gọi lại: mỗi yêu cầu gửi lại là tốn thêm hạn mức free của OpenRouter.
 
 Cách dùng: anh nhắn gì Linh cũng hồi âm bằng một bức thư; /thu [chủ đề] xin một bức thư ngay;
 sau nhiều giờ im lặng Linh tự viết thư trước; /reset xóa bộ nhớ; /help xem lệnh.
@@ -58,10 +59,10 @@ RUN_SECONDS = int(env("RUN_SECONDS", "20400"))  # Thời gian chạy mỗi lư�
 TZ_OFFSET_HOURS = float(env("TZ_OFFSET_HOURS", "7"))  # Múi giờ để tính giờ yên lặng (VN = +7)
 
 # --- Chat (LLM) ---
-LLM_MODEL = env("LLM_MODEL", "meta/muse-ember-1.1:free")
+LLM_MODEL = env("LLM_MODEL", "baidu/ernie-5.5-flash-preview:free")
 # "1" = gửi reasoning {"enabled": true} như mẫu của OpenRouter. Trang model KHÔNG nói ERNIE-5.5-Flash-Preview có reasoning hay không:
-# nếu không hỗ trợ thì thường bị bỏ qua, còn nếu bị từ chối (400) bot tự bỏ tham số và nhớ cho các lượt sau.
-# "0" = gửi effort "none" (tắt suy nghĩ); model không cho tắt thì cũng tự bỏ tham số như trên.
+# nếu không hỗ trợ thì thường bị bỏ qua, còn nếu bị từ chối (400) thì lượt đó bị bỏ (không gọi lại) và các lượt sau tự bỏ tham số.
+# "0" = gửi effort "none" (tắt suy nghĩ); model không cho tắt thì cũng xử lý như trên.
 LLM_REASONING = env("LLM_REASONING", "1") == "1"
 # "1" = lưu reasoning_details của vài câu trả lời gần nhất và gửi lại đúng nguyên bản ở lượt sau (như mẫu của OpenRouter).
 KEEP_REASONING = env("KEEP_REASONING", "1") == "1"
@@ -161,27 +162,23 @@ GH_API = "https://api.github.com"
 # file của bot khác nếu nhiều bot cùng trỏ vào một repo dữ liệu.
 STATE_FILE = env("STATE_FILE", "state_letters.json")
 
-TTS_ATTEMPTS = 2             # Số lần thử gọi TTS (cho MỖI đoạn) trước khi chuyển sang gửi chữ
-TTS_RETRY_DELAY = 3          # Giây chờ giữa 2 lần thử
-
-MEMORY_WINDOW = 100           # Số tin gần nhất gửi kèm làm ngữ cảnh (mỗi thư dài ~3.500 ký tự nên giữ ít hơn bot chat)
-MAX_STORED_MESSAGES = 30000     # Chỉ cần lưu hơn MEMORY_WINDOW một chút -> file bộ nhớ nhỏ (mỗi lần lưu là một commit)
+MEMORY_WINDOW = 10           # Số tin gần nhất gửi kèm làm ngữ cảnh (mỗi thư dài ~3.500 ký tự nên giữ ít hơn bot chat)
+MAX_STORED_MESSAGES = 30     # Chỉ cần lưu hơn MEMORY_WINDOW một chút -> file bộ nhớ nhỏ (mỗi lần lưu là một commit)
 POLL_TIMEOUT = 20            # Long Polling: Telegram giữ kết nối tối đa 20s nếu chưa có tin mới
 RETRY_DELAY = 5              # Giây chờ khi lỗi mạng / lỗi API trước khi thử lại
-RATE_LIMIT_DELAY = 25        # Giây chờ cơ sở khi bị báo 429 (lần thử thứ n sẽ chờ n lần mức này, tối đa 60s)
-MAX_RETRY_PER_UPDATE = 3     # Một tin nhắn lỗi tối đa 3 lần thì bỏ qua
-MAX_RETRY_BUSY = 6           # Riêng khi nhà cung cấp model quá tải (429 từ upstream) thì kiên nhẫn hơn: ~4 phút
+# Lỗi TRƯỚC khi gọi model (vd Telegram chập chờn, chưa tốn yêu cầu OpenRouter nào) thì thử lại tối đa 3 lần rồi bỏ qua tin.
+# Lỗi của model/giọng nói thì KHÔNG thử lại: bỏ lượt ngay (xem TurnSkipped).
+MAX_RETRY_PER_UPDATE = 3
 TELEGRAM_TEXT_LIMIT = 4000   # Giới hạn của Telegram là 4096 ký tự/tin; thư chữ dài hơn mức này sẽ được tách thành nhiều tin
 
 # --- Tính năng Linh tự viết thư trước khi chủ nhân im lặng ---
 # Mỗi thư tốn từ 2 yêu cầu OpenRouter (1 chat + 1 giọng nói, thêm 1 nếu thư dài hơn 4.500 ký tự) nên khoảng cách mặc định thưa hơn bot chat.
 PROACTIVE_ENABLED = env("PROACTIVE_ENABLED", "1") == "1"
-PROACTIVE_MIN_IDLE = float(env("PROACTIVE_MIN_IDLE_HOURS", "5")) * 300
-PROACTIVE_MAX_IDLE = max(PROACTIVE_MIN_IDLE, float(env("PROACTIVE_MAX_IDLE_HOURS", "8")) * 300)
-MAX_UNANSWERED_PROACTIVE = 20000     # Tự viết trước tối đa 2 thư liên tiếp nếu chưa được hồi âm
+PROACTIVE_MIN_IDLE = float(env("PROACTIVE_MIN_IDLE_HOURS", "5")) * 3600
+PROACTIVE_MAX_IDLE = max(PROACTIVE_MIN_IDLE, float(env("PROACTIVE_MAX_IDLE_HOURS", "8")) * 3600)
+MAX_UNANSWERED_PROACTIVE = 2     # Tự viết trước tối đa 2 thư liên tiếp nếu chưa được hồi âm
 QUIET_START_HOUR = int(env("QUIET_START_HOUR", "0"))     # Không gửi thư trước từ 0h...
 QUIET_END_HOUR = int(env("QUIET_END_HOUR", "7"))         # ...đến 7h sáng (theo TZ_OFFSET_HOURS)
-PROACTIVE_RETRY_DELAY = 60
 
 
 # ============================================================
@@ -588,14 +585,24 @@ class ChatAction:
 # ============================================================
 class RateLimitError(Exception):
     """
-    OpenRouter báo 429. `wait` = số giây nên chờ trước khi thử lại.
+    OpenRouter báo 429.
     `upstream` = True nếu lỗi do NHÀ CUNG CẤP của model đang quá tải/giới hạn (không phải hạn mức tài khoản của bạn).
     """
 
-    def __init__(self, wait=RATE_LIMIT_DELAY, upstream=False):
+    def __init__(self, upstream=False):
         super().__init__("OpenRouter báo 429 ({})".format("nhà cung cấp model quá tải" if upstream else "giới hạn tốc độ/hạn mức"))
-        self.wait = wait
         self.upstream = upstream
+
+
+class TurnSkipped(Exception):
+    """
+    Đã gọi model (hoặc giọng nói) mà lượt này thất bại -> BỎ LƯỢT, tuyệt đối không thử lại: mỗi yêu cầu gửi lại là thêm một
+    yêu cầu tốn hạn mức free của OpenRouter (và có thể lại lỗi y như lần trước). `cause` là lỗi gốc.
+    """
+
+    def __init__(self, cause):
+        super().__init__("{}: {}".format(type(cause).__name__, cause))
+        self.cause = cause
 
 
 # Gợi ý dễ hiểu cho các mã lỗi thường gặp (hiện trong log Actions để bạn biết sửa gì)
@@ -609,11 +616,11 @@ OR_HINTS = {
 # 429 có thể đến từ HAI nơi nên hai gợi ý khác nhau
 HINT_429_UPSTREAM = (
     "nhà cung cấp của model đang quá tải hoặc tự giới hạn (KHÔNG phải hạn mức tài khoản của bạn; model free thường chỉ có "
-    "1 nhà cung cấp nên không có đường dự phòng). Bot tự chờ rồi thử lại; muốn né hẳn thì đặt LLM_FALLBACK_MODELS"
+    "1 nhà cung cấp nên không có đường dự phòng). Bot bỏ lượt này và KHÔNG gọi lại; muốn né hẳn thì đặt LLM_FALLBACK_MODELS"
 )
 HINT_429_ACCOUNT = (
     "chạm hạn mức của OpenRouter cho model free: 20 yêu cầu/phút, và 50 yêu cầu/ngày nếu tài khoản chưa nạp đủ 10 credit "
-    "(1000/ngày nếu đã nạp). Mỗi bức thư tốn từ 2 yêu cầu (1 chat + 1 giọng nói, thêm 1 nếu thư dài hơn 4.500 ký tự)"
+    "(1000/ngày nếu đã nạp). Mỗi bức thư tốn từ 2 yêu cầu (1 chat + 1 giọng nói, thêm 1 nếu thư dài hơn 4.500 ký tự). Bot bỏ lượt này và KHÔNG gọi lại"
 )
 
 
@@ -679,7 +686,7 @@ def report_openrouter_error(what, status, error, fallback_text=""):
 def check_openrouter_response(resp, what):
     """
     Nếu OpenRouter trả lỗi HTTP thì ghi rõ lý do + gợi ý cách sửa (không ghi nội dung chat) rồi ném lỗi.
-    Riêng 429 ném RateLimitError để phía trên biết đường chờ lâu hơn thay vì thử dồn dập.
+    Riêng 429 ném RateLimitError để phía trên báo đúng lý do cho chủ nhân (không dùng để chờ rồi gọi lại).
     """
     if resp.status_code < 400:
         return
@@ -692,11 +699,7 @@ def check_openrouter_response(resp, what):
         pass
     upstream = report_openrouter_error(what, resp.status_code, error, resp.text[:200])
     if resp.status_code == 429:
-        try:
-            wait = min(60, max(5, int(resp.headers.get("Retry-After", RATE_LIMIT_DELAY))))
-        except (TypeError, ValueError):
-            wait = RATE_LIMIT_DELAY
-        raise RateLimitError(wait, upstream)
+        raise RateLimitError(upstream)
     resp.raise_for_status()
 
 
@@ -773,7 +776,7 @@ def post_chat(payload):
         status = code if isinstance(code, int) else 502
         upstream = report_openrouter_error("chat (lỗi trong thân phản hồi)", status, error)
         if status == 429:
-            raise RateLimitError(RATE_LIMIT_DELAY, upstream)
+            raise RateLimitError(upstream)
         raise RuntimeError("OpenRouter chat lỗi (code {})".format(code))
     used = data.get("model")
     if LLM_FALLBACK_MODELS and used and used != LLM_MODEL:
@@ -781,9 +784,14 @@ def post_chat(payload):
     return data
 
 
-# Khả năng của model, học được trong lúc chạy. Có model (hoặc nhà cung cấp) không cho tắt suy nghĩ và trả 400 khi
-# nhận effort "none"; biết rồi thì các lượt sau bỏ hẳn tham số reasoning thay vì tốn thêm một lượt gọi bị từ chối.
-llm_caps = {"cannot_disable_reasoning": False, "reasoning_rejected": False}
+# Khả năng của model, học được trong lúc chạy. Có model (hoặc nhà cung cấp) không cho tắt suy nghĩ và trả 400 khi nhận
+# effort "none"; biết rồi thì các lượt SAU bỏ hẳn tham số đó. Lượt gây lỗi vẫn bị bỏ, KHÔNG gọi lại để thử tham số khác.
+llm_caps = {
+    "cannot_disable_reasoning": False,   # effort "none" bị từ chối
+    "reasoning_rejected": False,         # reasoning {"enabled": true} bị từ chối
+    "no_reasoning_details": False,       # reasoning_details cũ trong lịch sử bị từ chối
+    "reasoning_too_long": False,         # suy nghĩ ngốn hết token, không còn chỗ trả lời -> các lượt sau tắt suy nghĩ
+}
 
 
 def reasoning_param(on):
@@ -796,90 +804,80 @@ def reasoning_param(on):
     return {"effort": "none"}
 
 
+def learn_from_400(payload, messages):
+    """
+    Yêu cầu chat bị 400: ghi nhớ tham số tùy chọn nào có thể là thủ phạm để các lượt SAU không gửi nữa.
+    Lượt này vẫn bị bỏ (không gọi lại). Mỗi lần chỉ nghi một tham số, theo thứ tự: reasoning_details -> effort none -> enabled.
+    """
+    if any("reasoning_details" in m for m in messages):
+        llm_caps["no_reasoning_details"] = True
+        logging.warning("Nghi API từ chối reasoning_details cũ -> các lượt sau không gửi kèm")
+    elif payload.get("reasoning") == {"effort": "none"}:
+        llm_caps["cannot_disable_reasoning"] = True
+        logging.warning("Nghi effort none bị từ chối (model không cho tắt suy nghĩ?) -> các lượt sau bỏ tham số reasoning")
+    elif payload.get("reasoning") == {"enabled": True}:
+        llm_caps["reasoning_rejected"] = True
+        logging.warning("Nghi reasoning bị từ chối (model không hỗ trợ?) -> các lượt sau bỏ tham số reasoning")
+
+
 def call_llm(messages):
     """
     Gửi messages tới model chat (ERNIE-5.5-Flash-Preview) qua OpenRouter.
     Trả về (câu trả lời, reasoning_details hoặc None).
-    Câu trả lời lỗi/vô nghĩa bị loại và thử lại 1 lần với nhiệt độ thấp hơn. Lỗi HTTP/timeout sẽ ném
-    exception cho vòng lặp chính xử lý.
+    CHỈ MỘT yêu cầu cho mỗi lượt: lỗi HTTP/timeout, hoặc câu trả lời lỗi/vô nghĩa/bị cắt thì ném exception ngay,
+    KHÔNG gọi lại (mỗi lần gọi lại là tốn thêm hạn mức free). Nơi gọi sẽ bỏ lượt đó (xem TurnSkipped).
     """
-    last_problem = "không rõ"
-    reasoning_on = LLM_REASONING
-    for attempt in range(2):
-        payload = {
-            "model": LLM_MODEL,
-            "messages": messages,
-            "temperature": 1.0 if attempt == 0 else 0.7,   # Lần thử lại hạ nhiệt độ cho ổn định
-            "max_tokens": LLM_MAX_TOKENS,
-            "stream": False,
-        }
-        reasoning = reasoning_param(reasoning_on)
-        if reasoning is not None:
-            payload["reasoning"] = reasoning
-        if LLM_FALLBACK_MODELS:
-            # Theo tài liệu OpenRouter: danh sách theo thứ tự ưu tiên, model đầu lỗi (kể cả 429) thì thử model kế tiếp
-            del payload["model"]
-            payload["models"] = [LLM_MODEL] + LLM_FALLBACK_MODELS
-        prefs = provider_prefs()
-        if prefs:
-            payload["provider"] = prefs
+    reasoning_on = LLM_REASONING and not llm_caps["reasoning_too_long"]
+    if llm_caps["no_reasoning_details"]:
+        messages = [{k: v for k, v in m.items() if k != "reasoning_details"} for m in messages]
+    payload = {
+        "model": LLM_MODEL,
+        "messages": messages,
+        "temperature": 1.0,
+        "max_tokens": LLM_MAX_TOKENS,
+        "stream": False,
+    }
+    reasoning = reasoning_param(reasoning_on)
+    if reasoning is not None:
+        payload["reasoning"] = reasoning
+    if LLM_FALLBACK_MODELS:
+        # Theo tài liệu OpenRouter: danh sách theo thứ tự ưu tiên, model đầu lỗi (kể cả 429) thì OpenRouter tự thử model kế tiếp
+        del payload["model"]
+        payload["models"] = [LLM_MODEL] + LLM_FALLBACK_MODELS
+    prefs = provider_prefs()
+    if prefs:
+        payload["provider"] = prefs
 
-        # Lỗi 400 có thể do các tham số tùy chọn bị model từ chối: reasoning_details cũ, effort "none", hoặc reasoning enabled.
-        # Mỗi thứ chỉ được sửa một lần rồi gọi lại; lỗi 400 khác thì ném ra như bình thường.
-        # Chỉ GHI NHỚ "model từ chối reasoning" khi gọi lại không có tham số đó mà thành công. Như vậy một lỗi 400 không
-        # liên quan (vd yêu cầu hỏng) không làm bot tắt reasoning nhầm cho cả lượt chạy.
-        learn = None
-        for _ in range(3):
-            try:
-                data = post_chat(payload)
-                if learn:
-                    llm_caps[learn] = True
-                    logging.warning("Đã xác nhận model từ chối tham số reasoning -> các lượt sau không gửi nữa")
-                break
-            except requests.HTTPError as e:
-                status = e.response.status_code if e.response is not None else None
-                if status == 400 and any("reasoning_details" in m for m in messages):
-                    logging.warning("API từ chối reasoning_details cũ -> thử lại không gửi kèm")
-                    messages = [{k: v for k, v in m.items() if k != "reasoning_details"} for m in messages]
-                    payload["messages"] = messages
-                elif status == 400 and payload.get("reasoning") == {"effort": "none"}:
-                    logging.warning("effort none bị từ chối (model không cho tắt suy nghĩ?) -> thử lại không có tham số reasoning")
-                    learn = "cannot_disable_reasoning"
-                    payload.pop("reasoning")
-                elif status == 400 and payload.get("reasoning") == {"enabled": True}:
-                    logging.warning("reasoning bị từ chối (model không hỗ trợ?) -> thử lại không có tham số reasoning")
-                    learn = "reasoning_rejected"
-                    payload.pop("reasoning")
-                else:
-                    raise
-        else:
-            raise RuntimeError("Yêu cầu chat vẫn bị từ chối sau khi đã sửa tham số")
+    try:
+        data = post_chat(payload)
+    except requests.HTTPError as e:
+        if e.response is not None and e.response.status_code == 400:
+            learn_from_400(payload, messages)
+        raise
 
-        choice = (data.get("choices") or [{}])[0]
-        message = choice.get("message") or {}
-        raw = message.get("content")
-        content = strip_think(raw) if isinstance(raw, str) else ""
-        # Chỉ lấy reasoning_details khi đang bật suy nghĩ, hoặc khi không gửi tham số reasoning (model tự suy nghĩ theo mặc định)
-        details = message.get("reasoning_details") if (reasoning_on or "reasoning" not in payload) else None
+    choice = (data.get("choices") or [{}])[0]
+    message = choice.get("message") or {}
+    raw = message.get("content")
+    content = strip_think(raw) if isinstance(raw, str) else ""
+    # Chỉ lấy reasoning_details khi đang bật suy nghĩ, hoặc khi không gửi tham số reasoning (model tự suy nghĩ theo mặc định)
+    details = message.get("reasoning_details") if (reasoning_on or "reasoning" not in payload) else None
 
-        if choice.get("finish_reason") == "length":
-            if content:
-                content = trim_incomplete(content)   # Bị cắt vì hết token -> bỏ câu dở dang ở cuối
-            elif reasoning_on:
-                # Model dùng hết token vào phần suy nghĩ, chưa kịp trả lời -> lần thử sau tắt suy nghĩ
-                logging.warning("Hết %s token mà chưa có câu trả lời (đang suy nghĩ) -> thử lại không suy nghĩ", LLM_MAX_TOKENS)
-                reasoning_on = False
+    if choice.get("finish_reason") == "length":
+        if content:
+            content = trim_incomplete(content)   # Bị cắt vì hết token -> bỏ câu dở dang ở cuối
+        elif reasoning_on:
+            # Model dùng hết token vào phần suy nghĩ, chưa kịp trả lời -> lượt này bỏ, các lượt sau tắt suy nghĩ
+            llm_caps["reasoning_too_long"] = True
+            logging.warning("Hết %s token mà chưa có câu trả lời (đang suy nghĩ) -> các lượt sau tắt suy nghĩ", LLM_MAX_TOKENS)
 
-        problem = find_problem(content)
-        if problem is None:
-            return content, (details if isinstance(details, list) and details else None)
+    problem = find_problem(content)
+    if problem is None:
+        return content, (details if isinstance(details, list) and details else None)
 
-        # Log công khai: chỉ ghi lý do và độ dài, KHÔNG ghi nội dung
-        last_problem = problem
-        logging.warning("Loại câu trả lời lỗi (%s), lần %s, dài %s ký tự", problem, attempt + 1, len(content))
-
-    # Lỗi cả 2 lần -> ném exception: KHÔNG gửi, KHÔNG lưu vào bộ nhớ, vòng lặp chính sẽ thử lại
-    raise ValueError("Model trả lời lỗi 2 lần liền: {}".format(last_problem))
+    # Log công khai: chỉ ghi lý do và độ dài, KHÔNG ghi nội dung
+    logging.warning("Loại câu trả lời lỗi (%s), dài %s ký tự -> bỏ lượt, không gọi lại", problem, len(content))
+    # KHÔNG gửi, KHÔNG lưu vào bộ nhớ
+    raise ValueError("Model trả lời lỗi: {}".format(problem))
 
 
 def build_context(history):
@@ -1086,37 +1084,17 @@ def request_speech(text):
     return audio, rate
 
 
-def speech_with_retry(text):
-    """request_speech() có thử lại cho một đoạn. Hết lượt thử vẫn lỗi thì ném lỗi cuối cùng."""
-    last_error = None
-    for attempt in range(TTS_ATTEMPTS):
-        try:
-            return request_speech(text)
-        except RateLimitError:
-            raise   # Đang bị giới hạn: thử lại ngay chỉ phí lượt -> gửi chữ luôn
-        except requests.HTTPError as e:
-            if e.response is not None and e.response.status_code < 500:
-                raise   # Lỗi 4xx (sai khóa, hết credit, sai tham số...) thử lại cũng vậy
-            last_error = e
-        except Exception as e:
-            last_error = e
-        logging.warning("TTS lỗi lần %s/%s: %s", attempt + 1, TTS_ATTEMPTS, last_error)
-        if attempt + 1 < TTS_ATTEMPTS:
-            time.sleep(TTS_RETRY_DELAY)
-    raise last_error
-
-
 def text_to_voice(text):
     """
     Đọc cả bức thư: chia đoạn -> TTS từng đoạn -> ghép PCM (chèn quãng lặng giữa các đoạn) -> MỘT file ogg/opus.
-    Bất kỳ đoạn nào lỗi thì ném lỗi (deliver() sẽ gửi bản chữ cả thư, không gửi voice cụt).
+    Mỗi đoạn chỉ gọi TTS MỘT lần; đoạn nào lỗi thì ném lỗi ngay, không thử lại (deliver() sẽ gửi bản chữ cả thư, không gửi voice cụt).
     """
     chunks = split_for_tts(text)
     if not chunks:
         raise ValueError("Không có chữ để đọc")
     parts, rate = [], None
     for index, chunk in enumerate(chunks, 1):
-        pcm, chunk_rate = speech_with_retry(chunk)
+        pcm, chunk_rate = request_speech(chunk)
         if rate is None:
             rate = chunk_rate
         elif chunk_rate != rate:
@@ -1218,14 +1196,11 @@ def maybe_send_proactive():
         schedule_next(now)
         save_history(history)
         logging.info("Đã gửi thư chủ động (chưa được hồi âm: %s)", store["unanswered"])
-    except RateLimitError as e:
-        # Bị giới hạn tốc độ: dời lượt nhắn trước, không "đốt" thêm yêu cầu free
-        logging.error("Thư chủ động bị giới hạn tốc độ, thử lại sau %s giây", max(e.wait, PROACTIVE_RETRY_DELAY))
-        timer["next_at"] = time.time() + max(e.wait, PROACTIVE_RETRY_DELAY)
     except Exception as e:
-        # Lỗi mạng / API: thử lại sau 1 phút, không làm sập vòng lặp
-        logging.error("Lỗi khi gửi thư chủ động: %s", e)
-        timer["next_at"] = time.time() + PROACTIVE_RETRY_DELAY
+        # Model/giọng nói/gửi thư lỗi: BỎ lượt thư chủ động này, không thử lại (mỗi lần thử lại là thêm yêu cầu tốn hạn mức free).
+        # Hẹn lượt kế tiếp theo khoảng cách bình thường (PROACTIVE_MIN_IDLE..PROACTIVE_MAX_IDLE) thay vì thử lại sau ít phút.
+        logging.error("Lỗi khi gửi thư chủ động, bỏ lượt này (không thử lại): %s", e)
+        schedule_next(time.time())
 
 
 # ============================================================
@@ -1243,8 +1218,9 @@ def remember(history, user_text, reply, details):
 
 def handle_update(update):
     """
-    Trả về True  nếu đã xử lý xong (hoặc bỏ qua hợp lệ) -> được phép sang tin kế tiếp.
-    Trả về False nếu gặp lỗi tạm thời -> vòng lặp chính sẽ đợi 5s rồi thử lại tin này.
+    Trả về True nếu đã xử lý xong (hoặc bỏ qua hợp lệ) -> được phép sang tin kế tiếp.
+    Ném TurnSkipped nếu đã gọi model/giọng nói mà lỗi -> vòng lặp chính BỎ lượt này, không thử lại (khỏi tốn thêm hạn mức).
+    Các lỗi khác (xảy ra trước khi gọi model, vd Telegram chập chờn) ném exception thường -> vòng lặp chính thử lại tin này.
     """
     message = update.get("message")
     if not message:
@@ -1273,7 +1249,10 @@ def handle_update(update):
 
     # Lệnh /start: lời chào bằng giọng nói + gợi ý lệnh (bản chữ)
     if head == "/start":
-        deliver(chat_id, WELCOME_SPOKEN)
+        try:
+            deliver(chat_id, WELCOME_SPOKEN)
+        except Exception as e:
+            raise TurnSkipped(e) from e   # Đã gọi TTS rồi: không chào lại để khỏi tốn thêm yêu cầu
         try:
             send_message(chat_id, HELP_TEXT)
         except Exception as e:
@@ -1294,17 +1273,23 @@ def handle_update(update):
     # Lệnh /thu [chủ đề]: xin một bức thư ngay
     if head == "/thu":
         history = load_history()
-        with ChatAction(chat_id, "typing"):
-            reply, details = generate_letter(history, arg)
-        deliver(chat_id, reply)
+        try:
+            with ChatAction(chat_id, "typing"):
+                reply, details = generate_letter(history, arg)
+            deliver(chat_id, reply)
+        except Exception as e:
+            raise TurnSkipped(e) from e   # Model/giọng nói/gửi thư lỗi: bỏ lượt, không viết lại
         request_note = "Anh xin em một bức thư" + (" với chủ đề {}.".format(" ".join(arg.split())[:200]) if arg else ".")
         remember(history, request_note, reply, details)
         return True
 
     history = load_history()                       # Đọc bộ nhớ
-    with ChatAction(chat_id, "typing"):            # Giữ "đang nhập..." trong lúc model viết thư
-        reply, details = ask_llm(text, history)    # Gọi AI (lỗi sẽ ném exception ra ngoài)
-    deliver(chat_id, reply)                        # Đọc thành giọng nói rồi gửi (lỗi thì gửi chữ)
+    try:
+        with ChatAction(chat_id, "typing"):        # Giữ "đang nhập..." trong lúc model viết thư
+            reply, details = ask_llm(text, history)    # Gọi AI: MỘT yêu cầu, lỗi thì bỏ lượt
+        deliver(chat_id, reply)                    # Đọc thành giọng nói rồi gửi (lỗi thì gửi chữ)
+    except Exception as e:
+        raise TurnSkipped(e) from e                # Model/giọng nói/gửi thư lỗi: bỏ lượt, không viết lại
 
     # Chỉ lưu vào bộ nhớ SAU KHI đã gửi thành công -> không bao giờ lưu nửa vời
     remember(history, text, reply, details)
@@ -1312,23 +1297,15 @@ def handle_update(update):
 
 
 def notify_failure(error=None):
-    """Báo nhẹ cho chủ nhân khi một tin nhắn lỗi liên tục và bị bỏ qua."""
+    """Báo nhẹ cho chủ nhân khi một tin nhắn bị bỏ qua (không tốn yêu cầu OpenRouter vì chỉ gọi Telegram)."""
     if isinstance(error, RateLimitError):
         text = "Em đang bị nghẽn lượt viết nên chưa gửi được thư, anh đợi vài phút rồi nhắn lại giúp em nhé."
     else:
-        text = "Đường truyền chập chờn nên thư của em chưa tới được anh, anh nhắn lại giúp em nhé."
+        text = "Thư lượt này của em chưa viết được, anh nhắn lại giúp em sau ít phút nhé."
     try:
         send_message(CHAT_ID, text)
     except Exception as e:
         logging.error("Không gửi được thông báo lỗi: %s", e)
-
-
-def notify_busy():
-    """Báo một lần khi phải chờ lâu (nhà cung cấp model quá tải) để chủ nhân không tưởng bot đứng hình."""
-    try:
-        send_message(CHAT_ID, "Em đang viết dở bức thư, anh đợi em một lát nhé.")
-    except Exception as e:
-        logging.error("Không gửi được thông báo chờ: %s", e)
 
 
 # ============================================================
@@ -1390,8 +1367,7 @@ def main():
     schedule_next(store["last_event"] or time.time())
 
     offset = None           # update_id kế tiếp cần lấy
-    fail_count = 0          # Số lần liên tiếp tin hiện tại bị lỗi
-    busy_notified = False   # Đã báo "em đang chậm" cho tin hiện tại chưa
+    fail_count = 0          # Số lần liên tiếp tin hiện tại lỗi TRƯỚC khi gọi model (vd Telegram chập chờn)
 
     try:
         while time.time() < deadline:
@@ -1399,14 +1375,15 @@ def main():
                 updates = get_updates(offset)  # Treo tối đa 20s, có tin là trả về ngay
 
                 for update in updates:
-                    delay = RETRY_DELAY
-                    limit_error = None   # Có giá trị nếu lần lỗi này là 429
                     try:
                         ok = handle_update(update)
-                    except RateLimitError as e:
-                        limit_error = e
-                        logging.error("Lỗi khi xử lý tin nhắn: %s", e)
-                        ok = False
+                    except TurnSkipped as e:
+                        # Model/giọng nói/gửi thư lỗi: BỎ lượt này ngay, không thử lại (mỗi lần thử lại là thêm yêu cầu OpenRouter)
+                        logging.error("Bỏ lượt này, không thử lại: %s", e)
+                        offset = update["update_id"] + 1
+                        fail_count = 0
+                        notify_failure(e.cause)
+                        continue
                     except Exception as e:
                         logging.error("Lỗi khi xử lý tin nhắn: %s", e)
                         ok = False
@@ -1414,27 +1391,17 @@ def main():
                     if ok:
                         offset = update["update_id"] + 1   # Xác nhận đã xử lý xong tin này
                         fail_count = 0
-                        busy_notified = False
                         continue
 
-                    # Tin bị lỗi: giữ nguyên offset để lần quét sau lấy lại đúng tin này
+                    # Lỗi xảy ra TRƯỚC khi gọi model (chưa tốn yêu cầu OpenRouter nào): giữ nguyên offset để lần quét sau lấy lại tin này
                     fail_count += 1
-                    busy = limit_error is not None and limit_error.upstream
-                    # Nhà cung cấp quá tải thường tự hết sau vài phút -> kiên nhẫn hơn (MAX_RETRY_BUSY lần) thay vì bỏ tin sớm
-                    max_tries = MAX_RETRY_BUSY if busy else MAX_RETRY_PER_UPDATE
-                    if limit_error is not None:
-                        delay = min(60, limit_error.wait * fail_count)   # Chờ lâu dần: 25s, 50s, 60s...
-                    if fail_count >= max_tries:
+                    if fail_count >= MAX_RETRY_PER_UPDATE:
                         offset = update["update_id"] + 1   # Quá số lần thử -> bỏ qua tin này
                         fail_count = 0
-                        busy_notified = False
-                        logging.error("Bỏ qua một tin nhắn sau %s lần lỗi", max_tries)
-                        notify_failure(limit_error)
+                        logging.error("Bỏ qua một tin nhắn sau %s lần lỗi", MAX_RETRY_PER_UPDATE)
+                        notify_failure()
                     else:
-                        if busy and not busy_notified:
-                            busy_notified = True
-                            notify_busy()
-                        time.sleep(delay)                  # Đợi rồi thử lại
+                        time.sleep(RETRY_DELAY)            # Đợi rồi thử lại
                     break
 
                 # Sau mỗi lần quét: kiểm tra đã đến lúc Linh nhắn trước chưa
